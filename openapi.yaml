@@ -1,55 +1,129 @@
 openapi: 3.0.3
 
 info:
-  title: REST API Peralatan Sewa Rinjani (Equipments)
-  description: >
-    API Contract untuk mengelola inventaris alat sewa pendakian Gunung Rinjani
-    pada Praktikum Interoperabilitas Pertemuan 6.
-  version: 1.0.0
+  title: REST API Peralatan Sewa Rinjani
+  description: >-
+    REST API JSON untuk aplikasi web dan klien mobile Flutter. Semua peran dapat
+    masuk, tetapi setiap endpoint dibatasi berdasarkan peran. Nilai total
+    pemesanan dihitung oleh server dan tidak diambil dari klien.
+  version: 1.3.0
 
 servers:
   - url: http://127.0.0.1:8000
-    description: Server Lokal Laravel (php artisan serve)
+    description: Server lokal Laravel
 
 tags:
+  - name: Authentication
+    description: Login dan pencabutan token API
   - name: Equipments
-    description: Operasi manajemen katalog dan stok alat sewa outdoor
+    description: Katalog, detail, dan pengelolaan stok peralatan
+  - name: Bookings
+    description: Pemesanan, riwayat, detail, dan status pengembalian
 
 paths:
+  /api/login:
+    post:
+      tags:
+        - Authentication
+      summary: Login dan menerbitkan token Bearer
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginInput'
+      responses:
+        '200':
+          description: Login berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          description: Email atau password salah
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Request tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorResponse'
+
+  /api/logout:
+    post:
+      tags:
+        - Authentication
+      summary: Mencabut token aktif
+      operationId: logout
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Token berhasil dicabut
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogoutResponse'
+        '401':
+          description: Token tidak ada atau tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /api/equipments:
-
     get:
       tags:
         - Equipments
-      summary: Mengambil seluruh katalog alat sewa
-      description: Mengembalikan daftar seluruh peralatan sewa yang tersedia di database.
-      operationId: getAllEquipments
-
+      summary: Mengambil katalog dan sisa stok peralatan
+      description: Pengguna customer hanya melihat peralatan dari toko rental aktif.
+      operationId: getEquipments
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Category'
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
+        - $ref: '#/components/parameters/PerPage'
       responses:
-
         '200':
-          description: Data peralatan sewa berhasil diambil
+          description: Daftar peralatan berhasil diambil
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/EquipmentListResponse'
-
-        '500':
-          description: Terjadi kesalahan pada server backend
+        '401':
+          description: Token tidak ada atau tidak valid
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-
+        '403':
+          description: Peran pengguna tidak diizinkan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Filter tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorResponse'
 
     post:
       tags:
         - Equipments
-      summary: Menambahkan peralatan sewa baru
-      description: Menyimpan data satu unit perlengkapan outdoor baru ke database.
+      summary: Menambahkan peralatan
+      description: Hanya administrator yang dapat menambahkan peralatan.
       operationId: createEquipment
-
+      security:
+        - BearerAuth: []
       requestBody:
         required: true
         content:
@@ -57,286 +131,1095 @@ paths:
             schema:
               $ref: '#/components/schemas/EquipmentInput'
             example:
-              name: "Tenda Dome 4P Kapasitas 4 Orang"
-              category: "Tenda"
-              daily_rental_rate: 60000
-              total_stock: 12
-
+              toko_rental_id: 1
+              nama: Tenda Dome 4 Orang
+              kategori: Tenda
+              tarif_harian: 75000
+              jumlah_stok: 6
       responses:
-
         '201':
-          description: Peralatan sewa berhasil ditambahkan
+          description: Peralatan berhasil ditambahkan
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/EquipmentResponse'
-
+        '401':
+          description: Token tidak ada atau tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Hanya administrator yang dapat menambahkan peralatan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '422':
-          description: Data yang dikirim tidak valid atau gagal divalidasi
+          description: Request tidak valid
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ValidationErrorResponse'
 
-        '500':
-          description: Terjadi kesalahan pada server backend
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-
-
   /api/equipments/{id}:
-
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
     get:
       tags:
         - Equipments
-      summary: Mengambil detail satu alat sewa berdasarkan ID
-      description: Mengembalikan data rincian satu unit alat sewa sesuai parameter ID.
-      operationId: getEquipmentById
-
+      summary: Mengambil detail dan sisa stok peralatan
+      operationId: getEquipment
+      security:
+        - BearerAuth: []
       parameters:
-        - name: id
-          in: path
-          description: ID unik alat sewa
-          required: true
-          schema:
-            type: integer
-            example: 1
-
+        - $ref: '#/components/parameters/StartDate'
+        - $ref: '#/components/parameters/EndDate'
       responses:
-
         '200':
-          description: Detail peralatan ditemukan
+          description: Detail peralatan berhasil diambil
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/EquipmentResponse'
-
+        '401':
+          description: Token tidak ada atau tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Peran pengguna tidak diizinkan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
-          description: Peralatan sewa tidak ditemukan
+          description: Peralatan tidak ditemukan atau tokonya tidak aktif
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-
-        '500':
-          description: Terjadi kesalahan internal server
+        '422':
+          description: Rentang tanggal tidak valid
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ErrorResponse'
-
+                $ref: '#/components/schemas/ValidationErrorResponse'
 
     put:
       tags:
         - Equipments
-      summary: Memperbarui data peralatan sewa
-      description: Mengubah data peralatan sewa secara keseluruhan berdasarkan ID.
+      summary: Memperbarui peralatan
+      description: Hanya administrator yang dapat memperbarui peralatan.
       operationId: updateEquipment
-
-      parameters:
-        - name: id
-          in: path
-          description: ID peralatan yang akan diubah
-          required: true
-          schema:
-            type: integer
-            example: 1
-
+      security:
+        - BearerAuth: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/EquipmentInput'
-            example:
-              name: "Tenda Dome 4P Seri Pro"
-              category: "Tenda"
-              daily_rental_rate: 75000
-              total_stock: 10
-
       responses:
-
         '200':
-          description: Data peralatan berhasil diperbarui
+          description: Peralatan berhasil diperbarui
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/EquipmentResponse'
-
+        '401':
+          description: Token tidak ada atau tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Hanya administrator yang dapat memperbarui peralatan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Peralatan tidak ditemukan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Jumlah stok tidak dapat dikurangi di bawah pemesanan aktif
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '422':
-          description: Validasi input data pembaruan gagal
+          description: Request tidak valid
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ValidationErrorResponse'
 
-        '404':
-          description: Peralatan sewa tidak ditemukan
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-
-        '500':
-          description: Terjadi kesalahan internal server
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-
-
     delete:
       tags:
         - Equipments
-      summary: Menghapus data alat sewa
-      description: Menghapus catatan inventaris alat sewa berdasarkan ID.
+      summary: Menghapus peralatan yang belum pernah dipesan
+      description: Hanya administrator yang dapat menghapus peralatan.
       operationId: deleteEquipment
-
-      parameters:
-        - name: id
-          in: path
-          description: ID peralatan yang ingin dihapus
-          required: true
-          schema:
-            type: integer
-            example: 1
-
+      security:
+        - BearerAuth: []
       responses:
-
         '200':
-          description: Peralatan sewa berhasil dihapus
+          description: Peralatan berhasil dihapus
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/DeleteResponse'
-
+                $ref: '#/components/schemas/EquipmentDeleteResponse'
+        '401':
+          description: Token tidak ada atau tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Hanya administrator yang dapat menghapus peralatan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
-          description: Peralatan sewa tidak ditemukan
+          description: Peralatan tidak ditemukan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Peralatan memiliki riwayat pemesanan dan tidak dapat dihapus
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
-        '500':
-          description: Terjadi kesalahan internal server
+  /api/bookings:
+    get:
+      tags:
+        - Bookings
+      summary: Mengambil riwayat pemesanan
+      description: Customer hanya melihat pemesanannya sendiri; administrator melihat semua pesanan.
+      operationId: getBookings
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          description: Filter status yang ditampilkan API.
+          required: false
+          schema:
+            $ref: '#/components/schemas/BookingStatus'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Riwayat pemesanan berhasil diambil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingListResponse'
+        '401':
+          description: Token tidak ada atau tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Peran pengguna tidak diizinkan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Filter tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorResponse'
+
+    post:
+      tags:
+        - Bookings
+      summary: Membuat pemesanan peralatan
+      description: >-
+        Hanya customer. Nama dan email ketua diambil dari profil; telepon
+        diambil dari profil kecuali dikirim pada request. NIK wajib dikirim.
+        Total harga dihitung di server, termasuk biaya layanan Rp5.000.
+      operationId: createBooking
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingInput'
+            example:
+              tanggal_mulai: '2026-12-10'
+              tanggal_selesai: '2026-12-12'
+              nik_ketua: '5201021908950001'
+              items:
+                - equipment_id: 12
+                  jumlah: 2
+      responses:
+        '201':
+          description: Pemesanan berhasil dibuat
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingResponse'
+        '401':
+          description: Token tidak ada atau tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Hanya customer yang dapat membuat pemesanan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Peralatan tidak ditemukan atau tokonya tidak aktif
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Stok tidak mencukupi pada rentang tanggal yang diminta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Request tidak valid atau telepon profil belum tersedia
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorResponse'
+
+  /api/bookings/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    get:
+      tags:
+        - Bookings
+      summary: Mengambil detail pemesanan
+      description: Customer hanya dapat melihat pesanan miliknya; pesanan lain merespons 404.
+      operationId: getBooking
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Detail pemesanan berhasil diambil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingResponse'
+        '401':
+          description: Token tidak ada atau tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Peran pengguna tidak diizinkan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Pemesanan tidak ditemukan atau bukan milik customer
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /api/bookings/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/ResourceId'
+    patch:
+      tags:
+        - Bookings
+      summary: Memperbarui status pemesanan
+      description: >-
+        Hanya administrator. Transisi yang diizinkan mengikuti alur
+        menunggu_pembayaran → dibayar → diambil → dikembalikan; pesanan
+        menunggu pembayaran juga dapat dibatalkan. Untuk pengembalian, bila
+        `items` tidak dikirim semua unit dicatat kembali dalam kondisi baik.
+        Bila dikirim, detail wajib mencakup setiap item dan jumlah baik, rusak,
+        serta hilang harus sama dengan jumlah yang disewa.
+      operationId: updateBookingStatus
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingStatusInput'
+            examples:
+              dibayar:
+                value:
+                  status: dibayar
+              dikembalikanDefaultBaik:
+                summary: Catat semua unit kembali dalam kondisi baik
+                value:
+                  status: dikembalikan
+              dikembalikanDenganDetail:
+                summary: Catat kondisi dan denda per item
+                value:
+                  status: dikembalikan
+                  catatan_pengembalian: Pemeriksaan selesai.
+                  items:
+                    - item_pemesanan_id: 501
+                      baik: 1
+                      rusak: 1
+                      hilang: 0
+                      catatan: Satu tiang retak.
+                      denda: 25000
+      responses:
+        '200':
+          description: Status pemesanan berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingResponse'
+        '401':
+          description: Token tidak ada atau tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Hanya administrator yang dapat memperbarui status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Pemesanan tidak ditemukan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Transisi status tidak diizinkan pada keadaan pemesanan saat ini
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Request atau detail pengembalian tidak valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorResponse'
 
 components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: token
+
+  parameters:
+    ResourceId:
+      name: id
+      in: path
+      required: true
+      description: ID numerik resource.
+      schema:
+        type: integer
+        minimum: 1
+    Search:
+      name: search
+      in: query
+      required: false
+      schema:
+        type: string
+        maxLength: 100
+      description: Mencari nama atau deskripsi peralatan.
+    Category:
+      name: kategori
+      in: query
+      required: false
+      schema:
+        type: string
+        maxLength: 100
+      description: Filter kategori yang harus sama persis.
+    StartDate:
+      name: tanggal_mulai
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date
+      description: Awal periode sewa untuk menghitung sisa stok.
+    EndDate:
+      name: tanggal_selesai
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date
+      description: Akhir periode sewa; wajib jika tanggal_mulai dikirim.
+    PerPage:
+      name: per_page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 15
+      description: Jumlah data per halaman.
 
   schemas:
+    LoginInput:
+      type: object
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          format: email
+          example: pendaki@example.com
+        password:
+          type: string
+          format: password
+        device_name:
+          type: string
+          maxLength: 255
+          example: flutter-android
+
+    LoginResponse:
+      type: object
+      required:
+        - success
+        - message
+        - data
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: Login berhasil.
+        data:
+          type: object
+          required:
+            - token
+            - token_type
+            - user
+          properties:
+            token:
+              type: string
+              description: Token hanya ditampilkan saat login berhasil.
+            token_type:
+              type: string
+              example: Bearer
+            user:
+              type: object
+              required:
+                - id
+                - nama
+                - email
+                - role
+              properties:
+                id:
+                  type: integer
+                nama:
+                  type: string
+                email:
+                  type: string
+                  format: email
+                role:
+                  $ref: '#/components/schemas/UserRole'
+
+    UserRole:
+      type: string
+      enum:
+        - admin
+        - customer
+        - guide
+        - rental
+
+    LogoutResponse:
+      type: object
+      required:
+        - success
+        - message
+        - data
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: Token berhasil dicabut.
+        data:
+          type: object
+          nullable: true
+
+    ErrorResponse:
+      type: object
+      required:
+        - success
+        - message
+        - errors
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+        errors:
+          type: object
+          description: Map key error ke daftar pesan; key validasi dapat memakai notasi titik.
+          additionalProperties:
+            type: array
+            items:
+              type: string
 
     Equipment:
       type: object
+      required:
+        - id
+        - toko_rental_id
+        - nama
+        - tarif_harian
+        - jumlah_stok
+        - sisa_stok
       properties:
         id:
           type: integer
+          example: 12
+        toko_rental_id:
+          type: integer
           example: 1
-        name:
+        nama:
           type: string
-          example: "Tenda Dome 4P Kapasitas 4 Orang"
-        category:
+          example: Tenda Dome 4 Orang
+        kategori:
           type: string
-          example: "Tenda"
-        daily_rental_rate:
+          nullable: true
+          example: Tenda
+        deskripsi:
+          type: string
+          nullable: true
+          example: Tenda dome untuk empat orang.
+        path_gambar:
+          type: string
+          nullable: true
+          example: storage/peralatan/tenda.jpg
+        tarif_harian:
           type: number
           format: float
-          example: 60000.00
-        total_stock:
+          example: 75000
+        jumlah_stok:
           type: integer
-          example: 12
-        created_at:
+          example: 6
+        sisa_stok:
+          type: integer
+          description: Stok dikurangi pemesanan aktif yang beririsan dengan tanggal yang diminta.
+          example: 4
+        pos:
           type: string
-          format: date-time
-          example: "2026-09-22T07:15:00.000000Z"
-        updated_at:
+          nullable: true
+          example: Sembalun
+        kapasitas:
           type: string
-          format: date-time
-          example: "2026-09-22T07:15:00.000000Z"
+          nullable: true
+          example: 4 Orang
+        berat:
+          type: string
+          nullable: true
+          example: 3.5 kg
+        material:
+          type: string
+          nullable: true
+          example: Polyester
+        dimensi:
+          type: string
+          nullable: true
+          example: 210 x 210 x 130 cm
+        rating:
+          type: number
+          format: float
+          nullable: true
+          example: 4.8
+        jumlah_ulasan:
+          type: integer
+          nullable: true
+          example: 0
+        galeri:
+          type: array
+          nullable: true
+          items:
+            type: string
+          example:
+            - storage/peralatan/tenda-1.jpg
+        sorotan:
+          type: boolean
+          nullable: true
+          example: false
 
     EquipmentInput:
       type: object
       required:
-        - name
-        - category
-        - daily_rental_rate
-        - total_stock
+        - toko_rental_id
+        - nama
+        - kategori
+        - tarif_harian
+        - jumlah_stok
       properties:
-        name:
-          type: string
-          example: "Kompor Portable Ultralight"
-        category:
-          type: string
-          example: "Alat Masak"
-        daily_rental_rate:
-          type: number
-          example: 20000
-        total_stock:
+        toko_rental_id:
           type: integer
-          example: 20
+          minimum: 1
+          description: ID toko rental yang memiliki peralatan.
+        nama:
+          type: string
+          maxLength: 255
+        kategori:
+          type: string
+          maxLength: 255
+        deskripsi:
+          type: string
+          nullable: true
+        path_gambar:
+          type: string
+          maxLength: 255
+          nullable: true
+        tarif_harian:
+          type: number
+          minimum: 0
+        jumlah_stok:
+          type: integer
+          minimum: 0
+        pos:
+          type: string
+          maxLength: 255
+          nullable: true
+        kapasitas:
+          type: string
+          maxLength: 255
+          nullable: true
+        berat:
+          type: string
+          maxLength: 255
+          nullable: true
+        material:
+          type: string
+          maxLength: 255
+          nullable: true
+        dimensi:
+          type: string
+          maxLength: 255
+          nullable: true
+        rating:
+          type: number
+          minimum: 0
+          maximum: 9.9
+          nullable: true
+        jumlah_ulasan:
+          type: integer
+          minimum: 0
+          nullable: true
+        galeri:
+          type: array
+          nullable: true
+          items:
+            type: string
+        sorotan:
+          type: boolean
+          nullable: true
 
     EquipmentResponse:
       type: object
+      required:
+        - success
+        - message
+        - data
       properties:
-        status:
-          type: string
-          example: "success"
+        success:
+          type: boolean
+          example: true
         message:
           type: string
-          example: "Operasi peralatan sewa berhasil dilakukan"
         data:
           $ref: '#/components/schemas/Equipment'
 
-    EquipmentListResponse:
+    EquipmentDeleteResponse:
       type: object
+      required:
+        - success
+        - message
+        - data
       properties:
-        status:
-          type: string
-          example: "success"
+        success:
+          type: boolean
+          example: true
         message:
           type: string
-          example: "Daftar peralatan sewa berhasil diambil"
+        data:
+          type: object
+          nullable: true
+
+    EquipmentListResponse:
+      type: object
+      required:
+        - success
+        - message
+        - data
+        - meta
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
         data:
           type: array
           items:
             $ref: '#/components/schemas/Equipment'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
 
-    DeleteResponse:
+    BookingStatus:
+      type: string
+      enum:
+        - menunggu_pembayaran
+        - dibayar
+        - diambil
+        - dikembalikan
+        - dibatalkan
+
+    Booking:
       type: object
+      required:
+        - id
+        - kode_pemesanan
+        - status
+        - tanggal_mulai
+        - tanggal_selesai
+        - total_hari
+        - total_harga
+        - waktu_serah_terima
+        - waktu_pengembalian
+        - catatan_pengembalian
+        - denda_total
+        - items
+        - pembayaran
+        - created_at
+      properties:
+        id:
+          type: integer
+          example: 501
+        kode_pemesanan:
+          type: string
+          example: RJN-2026-0501
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        tanggal_mulai:
+          type: string
+          format: date
+        tanggal_selesai:
+          type: string
+          format: date
+        total_hari:
+          type: integer
+          minimum: 1
+        total_harga:
+          type: number
+          format: float
+          description: Total yang dihitung server, termasuk biaya layanan.
+          example: 305000
+        waktu_serah_terima:
+          type: string
+          format: date-time
+          nullable: true
+        waktu_pengembalian:
+          type: string
+          format: date-time
+          nullable: true
+        catatan_pengembalian:
+          type: string
+          nullable: true
+        denda_total:
+          type: number
+          format: float
+          example: 0
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BookingItem'
+        pembayaran:
+          $ref: '#/components/schemas/PaymentSummary'
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    BookingItem:
+      type: object
+      required:
+        - item_pemesanan_id
+        - equipment_id
+        - nama
+        - jumlah
+        - harga_satuan
+        - subtotal
+        - pengembalian
+      properties:
+        item_pemesanan_id:
+          type: integer
+          description: ID item pesanan untuk mengirim detail pengembalian.
+        equipment_id:
+          type: integer
+        nama:
+          type: string
+          nullable: true
+        jumlah:
+          type: integer
+          minimum: 1
+        harga_satuan:
+          type: number
+          format: float
+          description: Snapshot tarif harian saat pemesanan.
+        subtotal:
+          type: number
+          format: float
+        pengembalian:
+          allOf:
+            - $ref: '#/components/schemas/ReturnItem'
+          nullable: true
+
+    ReturnItem:
+      type: object
+      required:
+        - jumlah_baik
+        - jumlah_rusak
+        - jumlah_hilang
+        - catatan
+        - denda
+      properties:
+        jumlah_baik:
+          type: integer
+        jumlah_rusak:
+          type: integer
+        jumlah_hilang:
+          type: integer
+        catatan:
+          type: string
+          nullable: true
+        denda:
+          type: number
+          format: float
+
+    PaymentSummary:
+      type: object
+      required:
+        - status
+        - kedaluwarsa_pada
+        - dibayar_pada
       properties:
         status:
           type: string
-          example: "success"
+          nullable: true
+          enum:
+            - pending
+            - settlement
+            - expire
+            - failure
+        kedaluwarsa_pada:
+          type: string
+          format: date-time
+          nullable: true
+        dibayar_pada:
+          type: string
+          format: date-time
+          nullable: true
+
+    BookingInput:
+      type: object
+      required:
+        - tanggal_mulai
+        - tanggal_selesai
+        - nik_ketua
+        - items
+      properties:
+        tanggal_mulai:
+          type: string
+          format: date
+          description: Tidak boleh sebelum hari ini.
+        tanggal_selesai:
+          type: string
+          format: date
+          description: Harus sama dengan atau setelah tanggal_mulai.
+        nik_ketua:
+          type: string
+          pattern: '^[0-9]{16}$'
+        telepon_ketua:
+          type: string
+          maxLength: 30
+          description: Opsional jika profil customer sudah memiliki nomor telepon.
+        items:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/BookingItemInput'
+        total_harga:
+          type: number
+          description: Diabaikan server; total dihitung berdasarkan harga saat ini.
+
+    BookingItemInput:
+      type: object
+      required:
+        - equipment_id
+        - jumlah
+      properties:
+        equipment_id:
+          type: integer
+          minimum: 1
+        jumlah:
+          type: integer
+          minimum: 1
+
+    BookingStatusInput:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum:
+            - dibayar
+            - diambil
+            - dikembalikan
+            - dibatalkan
+        catatan_pengembalian:
+          type: string
+          maxLength: 1000
+          description: Catatan umum saat status dikembalikan.
+        items:
+          type: array
+          minItems: 1
+          description: >-
+            Opsional saat status dikembalikan. Jika dikirim, wajib berisi tepat
+            satu detail untuk tiap item pemesanan.
+          items:
+            $ref: '#/components/schemas/ReturnItemInput'
+
+    ReturnItemInput:
+      type: object
+      required:
+        - item_pemesanan_id
+        - baik
+        - rusak
+        - hilang
+      properties:
+        item_pemesanan_id:
+          type: integer
+          minimum: 1
+        baik:
+          type: integer
+          minimum: 0
+          maximum: 999
+        rusak:
+          type: integer
+          minimum: 0
+          maximum: 999
+        hilang:
+          type: integer
+          minimum: 0
+          maximum: 999
+        catatan:
+          type: string
+          maxLength: 300
+          nullable: true
+        denda:
+          type: number
+          minimum: 0
+          maximum: 99999999
+          nullable: true
+
+    BookingResponse:
+      type: object
+      required:
+        - success
+        - message
+        - data
+      properties:
+        success:
+          type: boolean
+          example: true
         message:
           type: string
-          example: "Peralatan sewa berhasil dihapus"
+        data:
+          $ref: '#/components/schemas/Booking'
+
+    BookingListResponse:
+      type: object
+      required:
+        - success
+        - message
+        - data
+        - meta
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Booking'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    PaginationMeta:
+      type: object
+      required:
+        - current_page
+        - per_page
+        - total
+        - last_page
+      properties:
+        current_page:
+          type: integer
+        per_page:
+          type: integer
+        total:
+          type: integer
+        last_page:
+          type: integer
 
     ValidationErrorResponse:
       type: object
+      required:
+        - success
+        - message
+        - errors
       properties:
-        status:
-          type: string
-          example: "error"
+        success:
+          type: boolean
+          example: false
         message:
           type: string
-          example: "Validasi gagal"
+          example: Validasi gagal.
         errors:
           type: object
-          example:
-            name:
-              - "Kolom name wajib diisi."
-
-    ErrorResponse:
-      type: object
-      properties:
-        status:
-          type: string
-          example: "error"
-        message:
-          type: string
-
+          additionalProperties:
+            type: array
+            items:
+              type: string

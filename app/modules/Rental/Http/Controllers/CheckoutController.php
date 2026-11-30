@@ -6,10 +6,15 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Modules\Booking\Models\Pemesanan;
 use Modules\Payment\Models\Pembayaran;
+use Modules\Rental\Exceptions\StockConflictException;
 use Modules\Rental\Support\Cart;
+use Modules\Rental\Support\StokService;
 
 class CheckoutController extends Controller
 {
@@ -32,7 +37,7 @@ class CheckoutController extends Controller
         ]);
     }
 
-    public function store(Request $request, Cart $cart): RedirectResponse
+    public function store(Request $request, Cart $cart, StokService $stok): RedirectResponse
     {
         if ($cart->isEmpty()) {
             return redirect()->route('rental.cart')->with('error', 'Keranjang masih kosong.');
@@ -52,45 +57,101 @@ class CheckoutController extends Controller
         ]);
 
         $pathKtp = $request->file('foto_ktp')?->store('ktp', 'local');
+        $itemsKeranjang = $cart->items();
 
-        $pemesanan = DB::transaction(function () use ($validated, $pathKtp, $cart): Pemesanan {
-            $pemesanan = Pemesanan::create([
-                'kode_pemesanan' => 'TMP-'.uniqid(),
-                'pelanggan_id' => auth()->id(),
-                'nama_ketua' => $validated['nama_ketua'],
-                'email_ketua' => $validated['email_ketua'],
-                'telepon_ketua' => $validated['telepon_ketua'],
-                'nik_ketua' => $validated['nik_ketua'],
-                'path_foto_ktp' => $pathKtp,
-                'tanggal_mulai' => $cart->mulai()->toDateString(),
-                'tanggal_selesai' => $cart->selesai()->toDateString(),
-                'total_hari' => $cart->durasiHari(),
-                'total_tagihan' => $cart->total(),
-                'status' => 'pending',
-            ]);
-
-            $kode = 'RJN-'.now()->format('Y').'-'.str_pad((string) $pemesanan->id, 4, '0', STR_PAD_LEFT);
-            $pemesanan->update(['kode_pemesanan' => $kode]);
-
-            foreach ($cart->items() as $item) {
-                $pemesanan->items()->create([
-                    'peralatan_id' => $item['peralatan']->id,
-                    'jumlah' => $item['jumlah'],
-                    'tarif_per_hari_snapshot' => $item['peralatan']->tarif_harian,
-                    'subtotal' => $item['subtotal'],
-                ]);
+        if ($itemsKeranjang->isEmpty()) {
+            if ($pathKtp !== null) {
+                Storage::disk('local')->delete($pathKtp);
             }
 
-            Pembayaran::create([
-                'pemesanan_id' => $pemesanan->id,
-                'referensi_pembayaran' => 'QRIS-'.$kode,
-                'nominal' => $cart->total(),
-                'status_pembayaran' => 'pending',
-                'kedaluwarsa_pada' => now()->addMinutes(15),
-            ]);
+            return redirect()->route('rental.cart')->with('error', 'Keranjang tidak memiliki peralatan yang tersedia.');
+        }
 
-            return $pemesanan;
-        });
+        try {
+            $pemesanan = DB::transaction(function () use ($validated, $pathKtp, $cart, $itemsKeranjang, $stok): Pemesanan {
+                $jumlahDiminta = $itemsKeranjang
+                    ->mapWithKeys(fn (array $item): array => [$item['peralatan']->id => $item['jumlah']])
+                    ->all();
+                $peralatanTerkunci = $stok->kunciDanPeriksaStok(
+                    $jumlahDiminta,
+                    $cart->mulai(),
+                    $cart->selesai(),
+                );
+                $peralatanTerkunci->load('toko');
+
+                $durasi = $cart->durasiHari();
+                $subtotal = 0.0;
+                $barisItems = [];
+
+                foreach ($itemsKeranjang as $item) {
+                    $peralatan = $peralatanTerkunci->get($item['peralatan']->id);
+
+                    if ($peralatan === null || $peralatan->toko?->status !== 'active' || ! $peralatan->toko?->aktif) {
+                        throw new StockConflictException([
+                            $item['peralatan']->id => [
+                                'diminta' => $item['jumlah'],
+                                'tersedia' => 0,
+                            ],
+                        ]);
+                    }
+
+                    $subtotalItem = (float) $peralatan->tarif_harian * $item['jumlah'] * $durasi;
+                    $subtotal += $subtotalItem;
+                    $barisItems[] = [
+                        'peralatan' => $peralatan,
+                        'jumlah' => $item['jumlah'],
+                        'subtotal' => $subtotalItem,
+                    ];
+                }
+
+                $biayaLayanan = $cart->biayaLayanan();
+                $totalTagihan = $subtotal + $biayaLayanan;
+                $pemesanan = Pemesanan::create([
+                    'kode_pemesanan' => 'TMP-'.Str::uuid(),
+                    'pelanggan_id' => auth()->id(),
+                    'nama_ketua' => $validated['nama_ketua'],
+                    'email_ketua' => $validated['email_ketua'],
+                    'telepon_ketua' => $validated['telepon_ketua'],
+                    'nik_ketua' => $validated['nik_ketua'],
+                    'path_foto_ktp' => $pathKtp,
+                    'tanggal_mulai' => $cart->mulai()->toDateString(),
+                    'tanggal_selesai' => $cart->selesai()->toDateString(),
+                    'total_hari' => $durasi,
+                    'total_tagihan' => $totalTagihan,
+                    'status' => 'pending',
+                ]);
+
+                $kode = 'RJN-'.now()->format('Y').'-'.str_pad((string) $pemesanan->id, 4, '0', STR_PAD_LEFT);
+                $pemesanan->update(['kode_pemesanan' => $kode]);
+
+                foreach ($barisItems as $item) {
+                    $pemesanan->items()->create([
+                        'peralatan_id' => $item['peralatan']->id,
+                        'jumlah' => $item['jumlah'],
+                        'tarif_per_hari_snapshot' => $item['peralatan']->tarif_harian,
+                        'subtotal' => $item['subtotal'],
+                    ]);
+                }
+
+                Pembayaran::create([
+                    'pemesanan_id' => $pemesanan->id,
+                    'referensi_pembayaran' => 'QRIS-'.$kode,
+                    'nominal' => $totalTagihan,
+                    'status_pembayaran' => 'pending',
+                    'kedaluwarsa_pada' => now()->addMinutes(15),
+                ]);
+
+                return $pemesanan;
+            });
+        } catch (StockConflictException $exception) {
+            if ($pathKtp !== null) {
+                Storage::disk('local')->delete($pathKtp);
+            }
+
+            throw ValidationException::withMessages([
+                'items' => $exception->getMessage(),
+            ]);
+        }
 
         $cart->kosongkan();
 
