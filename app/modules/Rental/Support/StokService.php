@@ -4,8 +4,12 @@ namespace Modules\Rental\Support;
 
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Modules\Booking\Models\ItemPemesanan;
+use Modules\Booking\Models\Pemesanan;
+use Modules\Rental\Exceptions\StockConflictException;
 use Modules\Rental\Models\Peralatan;
 
 /**
@@ -29,6 +33,40 @@ class StokService
             ->where('peralatan_id', $idPeralatan)
             ->whereHas('pemesanan', fn (Builder $query) => $this->pesananAktif($query, $mulai, $selesai))
             ->sum('jumlah');
+    }
+
+    public function maksimumTerpakai(int $idPeralatan): int
+    {
+        $query = Pemesanan::query()
+            ->whereDate('tanggal_selesai', '>=', today())
+            ->whereHas('items', fn (Builder $items) => $items->where('peralatan_id', $idPeralatan));
+        $this->pesananBerstatusAktif($query);
+
+        $pemesanan = $query
+            ->with(['items' => fn (HasMany $items) => $items
+                ->where('peralatan_id', $idPeralatan)
+                ->select('id', 'pemesanan_id', 'jumlah')])
+            ->get(['id', 'tanggal_mulai', 'tanggal_selesai']);
+        $perubahanPerHari = [];
+
+        foreach ($pemesanan as $booking) {
+            $jumlah = (int) $booking->items->sum('jumlah');
+            $mulai = Carbon::parse($booking->tanggal_mulai)->toDateString();
+            $selesai = Carbon::parse($booking->tanggal_selesai)->addDay()->toDateString();
+            $perubahanPerHari[$mulai] = ($perubahanPerHari[$mulai] ?? 0) + $jumlah;
+            $perubahanPerHari[$selesai] = ($perubahanPerHari[$selesai] ?? 0) - $jumlah;
+        }
+
+        ksort($perubahanPerHari);
+        $sedangTerpakai = 0;
+        $maksimumTerpakai = 0;
+
+        foreach ($perubahanPerHari as $perubahan) {
+            $sedangTerpakai += $perubahan;
+            $maksimumTerpakai = max($maksimumTerpakai, $sedangTerpakai);
+        }
+
+        return $maksimumTerpakai;
     }
 
     /**
@@ -63,15 +101,64 @@ class StokService
         return $hasil;
     }
 
+    /**
+     * Lock stock rows in a stable order and reject reservations that exceed availability.
+     *
+     * @param  array<int, int>  $jumlahDiminta
+     * @return Collection<int, Peralatan>
+     */
+    public function kunciDanPeriksaStok(array $jumlahDiminta, CarbonInterface|string $mulai, CarbonInterface|string $selesai): Collection
+    {
+        $idPeralatan = array_map('intval', array_keys($jumlahDiminta));
+        $jumlahDiminta = array_map('intval', $jumlahDiminta);
+        sort($idPeralatan, SORT_NUMERIC);
+
+        if ($idPeralatan === []) {
+            return collect();
+        }
+
+        $peralatan = Peralatan::query()
+            ->whereIn('id', $idPeralatan)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->keyBy('id');
+
+        $sisaStok = $this->petaSisaStok($idPeralatan, $mulai, $selesai);
+        $kekurangan = [];
+
+        foreach ($jumlahDiminta as $id => $diminta) {
+            $tersedia = $sisaStok[(int) $id] ?? 0;
+
+            if ($tersedia < $diminta) {
+                $kekurangan[(int) $id] = [
+                    'diminta' => $diminta,
+                    'tersedia' => $tersedia,
+                ];
+            }
+        }
+
+        if ($kekurangan !== []) {
+            throw new StockConflictException($kekurangan);
+        }
+
+        return $peralatan;
+    }
+
     private function pesananAktif(Builder $query, CarbonInterface|string $mulai, CarbonInterface|string $selesai): Builder
     {
         $awal = Carbon::parse($mulai)->startOfDay();
         $akhir = Carbon::parse($selesai)->startOfDay();
 
+        return $this->pesananBerstatusAktif($query)
+            ->whereDate('tanggal_mulai', '<=', $akhir)
+            ->whereDate('tanggal_selesai', '>=', $awal);
+    }
+
+    private function pesananBerstatusAktif(Builder $query): Builder
+    {
         return $query
             ->whereIn('status', ['paid', 'pending'])
-            ->whereDate('tanggal_mulai', '<=', $akhir)
-            ->whereDate('tanggal_selesai', '>=', $awal)
             ->where(function (Builder $builder): void {
                 $builder->where('status', 'paid')
                     ->orWhere(function (Builder $pending): void {

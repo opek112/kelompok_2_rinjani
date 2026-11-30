@@ -2,16 +2,24 @@
 
 namespace Modules\Rental\Models;
 
-use Illuminate\Database\Eloquent\Model;
-
-class Equipment extends Model
+class Equipment extends Peralatan
 {
-    protected $table = 'equipments';
-
     protected $fillable = [
-        'name',
-        'category',
-        'daily_rental_rate',
-        'total_stock',
+        'toko_rental_id',
+        'nama',
+        'kategori',
+        'deskripsi',
+        'path_gambar',
+        'tarif_harian',
+        'jumlah_stok',
+        'pos',
+        'kapasitas',
+        'berat',
+        'material',
+        'dimensi',
+        'rating',
+        'jumlah_ulasan',
+        'galeri',
+        'sorotan',
     ];
 }
